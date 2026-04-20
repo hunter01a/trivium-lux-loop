@@ -1,0 +1,87 @@
+# CLAUDE.md
+
+> This file is read by every agent at the start of every session. Keep it lean.
+> Target: under 300 lines. When it exceeds, run the Curator.
+
+---
+
+## What this project is
+
+<One paragraph. Name, purpose, key technologies. The next agent landing in this repo for the first time needs to orient in 30 seconds.>
+
+Example:
+> ZBUY is a generalist Italian marketplace operated by Lux Lab S.r.l. Next.js 14 frontend, FastAPI Python 3.12 backend, PostgreSQL 16, Redis, Celery. Deployed on a Contabo VPS. Pre-launch, undergoing final verification passes.
+
+---
+
+## Hard rules (no exceptions)
+
+These are absolute. If a session is about to violate one, stop and ask.
+
+- **Context budget:** Stop at 50% context (40% on Opus 4.x). Write the report before stopping.
+- **One session at a time** per repo. Never two Claude Code sessions in parallel on the same file tree.
+- **Every Executor session gets an Auditor session.** No exceptions. Not "if I have time" — always.
+- **Task first, bonus after.** Complete the requested subtasks *before* scrutinizing undocumented adjacent code. Bonus findings are a reward for finishing, never a substitute.
+- **Tag every finding.** `[FIXED]`, `[TODO]`, `[BONUS]`, `[CRITICAL]`, `[HIGH]`, `[MEDIUM]`, `[LOW]`.
+- **Never commit secrets.** Check `.env`, keys, tokens before every commit.
+
+## Agent-to-agent communication
+
+For `TASK-*.md` and `RPT-*.md` files, use compact notation per `docs/compact-protocol.md`: English structural keys (`TASK`, `GOAL`, `CTX`, `S1`, `F`, `OK`, `TAG`) + Simplified Chinese for descriptive values. Tables for findings. File paths and code identifiers stay in English. The final human-facing response is always full, articulate prose in the user's language.
+
+---
+
+## Environment basics
+
+<Only the handful of things every session needs. Not an exhaustive reference.>
+
+- Repo root: `/var/www/yourproject`
+- Backend venv: `source backend/venv/bin/activate`
+- Migrations: `alembic upgrade head`
+- Tests: `pytest` (backend), `npm test` (frontend)
+- Deploy: `./scripts/deploy.sh`
+
+---
+
+## Learned lessons (verifiable)
+
+These rules came from past Auditor sessions. Each has a `VERIFY:` directive so the Curator can retire them when obsolete.
+
+<!-- RULE: example_jsonb_cast | ADDED: 2026-03-15 | FROM: RPT-example-verify.md | VERIFY: grep ":jsonb" backend/models/ -->
+- Use `CAST(:param AS jsonb)` instead of `:param::jsonb` — psycopg2 does not support PostgreSQL shorthand cast syntax in bound parameters.
+
+<!-- RULE: example_full_name_column | ADDED: 2026-03-22 | FROM: RPT-example-verify.md | VERIFY: grep "full_name" backend/ -->
+- The `users` table has `first_name` and `last_name` but no `full_name`. When joining or displaying, use `first_name || ' ' || last_name`.
+
+<!-- RULE: example_no_forms_in_react | ADDED: 2026-04-01 | FROM: RPT-example-verify.md | VERIFY: grep "<form" frontend/src/ -->
+- Don't use HTML `<form>` tags in React artifacts — the host environment blocks submission. Use `onClick` handlers on buttons instead.
+
+<!-- Delete the examples above and add your own as Auditor sessions produce them. -->
+
+---
+
+## Evergreen principles (no VERIFY directive)
+
+Stylistic, architectural, or cultural rules that don't have a mechanical check. The Curator leaves these alone.
+
+- Prefer clarity over cleverness. If a teammate would need a comment to understand it, rewrite it.
+- No premature optimization. Measure first.
+- Commit messages: present tense, scoped prefix (`feat:`, `fix:`, `chore:`, `docs:`).
+- When in doubt, ask the human in the session report rather than guessing.
+
+---
+
+## Known pending work
+
+<Short list of things the Architect should be aware of when planning. Not a full backlog — just the handful of items currently in flight.>
+
+- [ ] ...
+- [ ] ...
+
+---
+
+## Reference
+
+- Trivium Lux Loop workflow: [https://github.com/<you>/trivium-lux-loop](https://github.com/<you>/trivium-lux-loop)
+- Project-specific docs: `docs/`
+- Retired rules (graveyard): `rules/retired-rules.md`

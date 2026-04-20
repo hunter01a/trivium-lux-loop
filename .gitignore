@@ -1,0 +1,18 @@
+# OS
+.DS_Store
+Thumbs.db
+
+# Editors
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Backups created by retire-rules.sh
+CLAUDE.md.bak.*
+
+# Do NOT ignore the docs folder — it's the task queue and report archive
+# docs/ is intentionally committed
+
+# Do NOT ignore retired-rules.md — it's the graveyard, append-only history
+# rules/retired-rules.md is intentionally committed

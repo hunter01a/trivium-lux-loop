@@ -1,0 +1,25 @@
+# Retired rules (graveyard)
+
+Rules that the Curator retired from `CLAUDE.md` live here. **Append-only** — never delete.
+
+Search this file when you encounter a bug that feels familiar. Chances are it was solved before, and the retired rule is the archaeological record of the fix.
+
+---
+
+## Format
+
+Each retired rule keeps its original metadata header, plus a retirement header:
+
+```
+<!-- RETIRED: 2026-04-20 | REASON: VERIFY directive empty for 45 days -->
+<!-- RULE: jsonb_cast_psycopg2 | ADDED: 2026-03-15 | FROM: RPT-brain-7-verify.md | VERIFY: grep ":jsonb" backend/ -->
+- Use `CAST(:param AS jsonb)` instead of `:param::jsonb` — psycopg2 does not support PostgreSQL shorthand cast.
+```
+
+If a retired rule ever needs to come back (bug regressed, code path re-introduced), **copy** it back to `CLAUDE.md` with a fresh ADDED date, and leave the retired version here. Regressions are data — don't erase the history.
+
+---
+
+## Retired rules
+
+<!-- First retirement will be appended below by ./scripts/retire-rules.sh -->
