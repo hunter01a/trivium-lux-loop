@@ -90,6 +90,28 @@ Full details in [AGENTS.md](AGENTS.md).
 
 ---
 
+## Block mode — for TASK files too long for a single session
+
+When a TASK file exceeds ~250 lines, a single Executor session can't read it AND do the work AND write the report within budget. Block mode solves this by splitting the TASK into self-contained blocks, each executed in a fresh session with only the previous block's verify report as carry-over context.
+
+```bash
+# Automatic split via Anthropic API (requires ANTHROPIC_API_KEY)
+./scripts/split-task.sh my-long-task
+
+# Then alternate Executor/Auditor on each block; next.sh figures out which
+./scripts/next.sh my-long-task   # prints next prompt
+# (paste into Claude Code, run, return)
+./scripts/next.sh my-long-task   # prints next prompt (now for Auditor)
+# ... continue until all blocks done ...
+
+# Consolidate
+./scripts/finalize.sh my-long-task
+```
+
+Short tasks (under 250 lines) run in single-session mode — no split, no orchestration overhead. See [docs/block-mode.md](docs/block-mode.md) for the full design.
+
+---
+
 ## Why this works when other agent frameworks don't
 
 Most agentic frameworks keep state in RAM or a database. That works until something crashes or context fills up, at which point you lose the thread. Trivium Lux Loop never holds state outside the file system, so:

@@ -8,11 +8,27 @@ Thumbs.db
 *.swp
 *.swo
 
-# Backups created by retire-rules.sh
+# Secrets — NEVER commit these
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*_rsa
+*_rsa.pub
+credentials.json
+secrets.json
+
+# Backups
 CLAUDE.md.bak.*
+*.bak
+*.bak.*
 
 # Do NOT ignore the docs folder — it's the task queue and report archive
 # docs/ is intentionally committed
 
 # Do NOT ignore retired-rules.md — it's the graveyard, append-only history
 # rules/retired-rules.md is intentionally committed
+
+# Do NOT ignore .env.example — it's a template for users
+# .env.example is intentionally committed
