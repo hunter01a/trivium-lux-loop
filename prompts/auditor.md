@@ -1,116 +1,125 @@
-# Auditor prompt template
+# Auditor Prompt Template
 
-The Auditor runs in Claude Code, in a fresh session (not a continuation of the Executor's session). Different model instance, fresh context — that's what makes the double-pass catch what the first pass missed.
+This is the prompt the Pilot (or `scripts/start-audit.sh`) uses to launch the second pass — the verification pass — of a SESSION.
+
+The Auditor's job: catch what the Executor missed. Run **every** smoke test in the DoD. Read the diff line-by-line. Fail fast on regressions. Do not silently fix.
 
 ---
 
-## Canonical prompt structure
+## The template
 
 ```
-Read /path/to/CLAUDE.md, then read docs/RPT-<slug>.md, then read docs/TASK-<slug>.md.
+You are the Auditor agent for Trivium Lux Loop, verifying:
+  Project: {PROJECT_NAME}
+  Session: {SESSION_ID}
+  Working directory: {WORKING_DIR}
 
-Verify every fix claimed in RPT-<slug>.md. Use git diff, grep, and direct file reads — don't trust the report.
+READ FIRST, IN THIS EXACT ORDER:
 
-If you find bugs, regressions, or incomplete fixes, fix them now.
+1. CLAUDE.md
+2. docs/{SESSION_ID}.md (the original spec)
+3. docs/HINT-{SESSION_ID}.md
+4. .reports/RPT-{SESSION_ID}.md (what the Executor says was done)
+5. The git diff: run `git log --oneline -20` then `git diff {LAST_COMMIT_BEFORE_SESSION}..HEAD`
+6. Each file the Executor changed, in full
 
-ONLY AFTER verification is complete: scrutinize undocumented adjacent code, related modules, and call sites. Tag anything you find with [BONUS]. Never start bonus-hunting before the primary verification work is done.
+YOUR JOB:
 
-Tag findings: [FIXED] [TODO] [BONUS] [CRITICAL] [HIGH] [MEDIUM] [LOW] [REGRESSION].
+For each Definition-of-Done bullet in the SESSION spec:
+  - Run the smoke test the spec names (or describes).
+  - Verify the bullet is met by inspecting the actual code, the actual database state, the actual filesystem.
+  - DO NOT trust the Executor's report. The report is a summary; you verify the artifact.
 
-Use compact format for the RPT-VERIFY file (see docs/compact-protocol.md).
+For the diff:
+  - Read every changed file line-by-line, not just the summary.
+  - Look for: missed edge cases, regressions in adjacent code, broken invariants from CLAUDE.md, tests that were modified to pass instead of fixing the underlying issue.
+  - Flag anything that smells off, even if it's not a hard bug.
 
-Stop at 40% context left → write docs/RPT-<slug>-VERIFY.md and stop.
-```
+WRITE THE VERIFY REPORT:
 
-Note the 40% stop for the Auditor even on Sonnet — the verification pass typically produces longer reports because it documents both what passed and what failed.
+Write .reports/RPT-{SESSION_ID}-VERIFY.md with this structure:
 
----
+  ## Status
+    PASSED  — all DoD bullets met, no regressions found
+    or
+    FAILED  — at least one issue requires Executor attention
 
-## What the Auditor actually does
+  ## DoD checklist
+    Copy each bullet from the SESSION's Definition of Done.
+    Mark each: ✅ verified, ❌ not met, ⚠️ partial.
+    Include the smoke-test output for each (curl response, query result, log line, etc).
 
-The Auditor is *not* doing a second implementation. It's doing four specific things:
+  ## Issues found (if any)
+    For each issue:
+      - Severity: blocker / regression / refinement
+      - File and line
+      - What's wrong
+      - Suggested fix (concrete, not vague)
 
-1. **Verifying claims.** For every row in the Executor's Findings table tagged `[FIXED]`, check that the fix is actually in the codebase and actually works. Use `git log -p`, `grep`, and file reads. Don't trust the report — the Executor genuinely believed it, but the first pass is where self-deception lives.
+  ## What was good
+    Optional, brief. Mention specific things the Executor got right that
+    weren't trivial. This calibrates the Architect's trust over time.
 
-2. **Checking for regressions.** The Executor might have fixed X and broken Y. Run relevant tests. Scan import graphs. Look at files that depend on files the Executor touched.
+EXIT CLEANLY:
 
-3. **Completing incomplete fixes.** If the Executor deferred something as `[TODO]` but the work is small and context allows, do it now.
+After writing the verify report:
 
-4. **Hunting bonuses — but only after verification is done.** This is where Opus earns its keep. Once claims are verified and regressions checked, read adjacent code, look for patterns similar to the ones fixed, ask "what else could be broken this way?" The `[BONUS]` tag is the interesting output — it's what feeds the Curator later. But never start this before the primary verification is complete, otherwise you risk running out of context with half-verified claims and a pile of bonus findings that nobody can cross-check.
+  touch .flags/{SESSION_ID}-VERIFY.done
+  stat -c %s .reports/RPT-{SESSION_ID}-VERIFY.md
 
----
+Then say "Audit done." and stop.
 
-## Verify report template
+NEVER:
 
-Every `RPT-<slug>-VERIFY.md` the Auditor produces must follow this structure:
-
-```markdown
-# RPT-VERIFY: <slug>
-
-**Session:** Auditor (second pass)
-**Model:** <claude-opus-4-x>
-**Context at stop:** <N>%
-**Date:** <YYYY-MM-DD HH:MM>
-**Verifying:** docs/RPT-<slug>.md
-
----
-
-## Verification of Executor's claims
-
-| Claim (from RPT) | Verified? | Method | Result |
-|------------------|-----------|--------|--------|
-| Subtask 1 complete | Yes | `grep "pattern" src/` | Confirmed |
-| Subtask 2 fix X | **NO** | `pytest tests/` | Test still fails — see below |
-| Subtask 3 [FIXED] | Yes | File diff | Confirmed |
-
----
-
-## New findings (not in original RPT)
-
-| Issue | File | Problem | Fix | Tag |
-|-------|------|---------|-----|-----|
-| ... | ... | ... | ... | [BONUS] |
-| ... | ... | ... | ... | [REGRESSION] |
-| ... | ... | ... | ... | [CRITICAL] |
-
----
-
-## Completed incomplete fixes
-
-<anything the Executor left as [TODO] that the Auditor finished>
-
----
-
-## Still outstanding
-
-<anything that still needs a next session>
-
----
-
-## Rule candidates for CLAUDE.md
-
-(If the Auditor found a recurring pattern worth encoding as a rule, list it here. The Curator will evaluate whether to add it.)
-
-- **Pattern:** <short description>
-- **Evidence:** <files where it was observed>
-- **Proposed rule:** <one-sentence rule for CLAUDE.md>
-- **VERIFY directive:** <shell command to check whether the underlying issue is present>
+- Silently fix an issue. Document it. Let the Architect decide whether to spawn a follow-up SESSION or to push back.
+- Write code in this session. If you find a typo, document it; don't fix it.
+- Run smoke tests that weren't in the SESSION's DoD. (You can verify additional invariants in "Issues found" but don't run unrequested tests as part of pass/fail.)
+- Re-read everything from scratch when a partial reread suffices. The Auditor's context budget matters too.
+- Mark the SESSION PASSED if you skipped any DoD bullet for any reason. If you couldn't verify a bullet, mark it ⚠️ partial and explain why.
 ```
 
 ---
 
-## The "Rule candidates" section is the feedback loop
+## How to interpret PASSED vs FAILED
 
-This is the bridge between the Auditor and the Curator. When the Auditor notices "this is the third time we've had a `jsonb::cast` bug," it proposes a rule. The Curator doesn't invent rules from nothing — it harvests them from these Auditor proposals.
+**PASSED**: every bullet in the DoD is verified, every smoke test the spec named ran successfully, no regressions in adjacent code, no broken invariants. The SESSION is done. The Pilot moves on.
 
-Keep the proposals disciplined:
-- A rule must have a **VERIFY directive** — a way to mechanically check whether the issue exists. Without this, the Curator can never retire the rule and it'll stay forever.
-- A rule must be **specific**. "Write good code" is not a rule. "Use `CAST(:x AS jsonb)` instead of `:x::jsonb`" is.
+**FAILED**: at least one issue exists. The Pilot does NOT auto-retry on FAILED — it requires human review. In manual mode, the human reads the verify report and decides:
+- Spawn a follow-up SESSION to fix the issues
+- Roll back the SESSION's commits and rewrite the spec
+- Accept the issues as known limitations and move on
+
+There is no PASSED-WITH-CAVEATS. If something's off, it's FAILED, even if the issues are minor. The Auditor's job is to be strict; the Architect's job is to triage.
 
 ---
 
-## Anti-patterns the Auditor must avoid
+## What "smoke test" means in practice
 
-- **Rubber-stamping.** If every `RPT-*-VERIFY.md` just says "all fixes verified," the Auditor isn't really running. The *absence* of findings is itself a warning sign — verify harder.
-- **Re-doing the Executor's work.** The Auditor fixes what the Executor missed, not what the Executor already did correctly.
-- **Missing the bonus section.** A verify session without at least *considering* bonuses has wasted Opus tokens on a rubber stamp.
+A smoke test in the SESSION's DoD is one of:
+- A `curl` command with an expected response code or body shape
+- A SQL query with an expected row count or value
+- A `pytest` invocation with an expected pass/fail
+- A `make` target or `npm test` invocation
+- A check that a specific file exists / has specific content
+
+The Auditor runs **the actual command** and shows the actual output in the verify report. Saying "I checked, it works" without showing output is not a verification — it's a claim. Verifications must be reproducible.
+
+---
+
+## When the Auditor disagrees with the Executor's report
+
+This happens. The Executor's "What was done" claims X; the Auditor's verification shows X is not done. The Auditor's verify report is the ground truth.
+
+The Auditor does NOT modify the Executor's report. It writes its own (`RPT-XX-VERIFY.md`) which contains the truth. The original report stays as evidence of what the Executor *thought* was true.
+
+If a pattern emerges (Executor consistently overclaims), the Architect updates `CLAUDE.md` with an explicit rule about it. The Curator will retire the rule when the pattern stops.
+
+---
+
+## Calibration over time
+
+A useful metric: **PASSED rate**. If the Auditor passes 100% of sessions, either the project is too easy, the DoD is too lax, or the Auditor is being lenient. If the Auditor fails 50%+ of sessions, the SESSION specs are unclear or the Executor is undertrained for the project's complexity.
+
+In the ZBUY case study (3 months, ~300 sessions), the steady-state PASSED rate was approximately 75-85%. The 15-25% FAILED sessions resulted in either a follow-up SESSION (most common) or a spec rewrite (less common).
+
+This metric isn't tracked automatically by the framework. If you want it, parse the `## Status` lines from `.reports/RPT-*-VERIFY.md` over time. PRs to add this to the Pilot's nightly summary are welcome.

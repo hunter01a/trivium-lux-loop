@@ -1,109 +1,117 @@
-# Executor prompt template
+# Executor Prompt Template
 
-The Executor runs in Claude Code. This is the prompt you paste (or that `scripts/new-task.sh` generates for you).
+This is the prompt the Architect (or `scripts/new-task.sh`) generates for the first pass — the implementation pass — of a SESSION.
+
+It instantiates the standard Trivium Lux Loop discipline: read the rules, read the spec, read the priorities, do the work, **stop at 50%**, write the report **before** stopping, commit small, exit.
 
 ---
 
-## Canonical prompt structure
+## The template
 
-Every Executor session prompt must include these elements, in this order:
+Copy the block below verbatim into Claude Code. The `{...}` placeholders are filled in by `scripts/new-task.sh`.
 
 ```
-Read /path/to/CLAUDE.md, then read docs/RPT-<previous-slug>-VERIFY.md (if it exists), then read docs/TASK-<slug>.md.
+You are the Executor agent for Trivium Lux Loop, working on:
+  Project: {PROJECT_NAME}
+  Session: {SESSION_ID}
+  Working directory: {WORKING_DIR}
 
-Execute Subtask 1. Execute Subtask 2. [Execute Subtask 3 if context allows].
+READ FIRST, IN THIS EXACT ORDER:
 
-ONLY AFTER the requested subtasks are complete: scrutinize undocumented adjacent code for bonus findings. Never start bonus-hunting before primary work is done.
+1. CLAUDE.md — the project rules. Read all of it.
+2. docs/{SESSION_ID}.md — the spec for this session. Read all of it.
+3. docs/HINT-{SESSION_ID}.md — priorities and gotchas. Read all of it.
+4. Any problem MDs the spec references. Read only those, not the whole docs/ dir.
 
-Tag findings: [FIXED] [TODO] [BONUS] [CRITICAL] [HIGH] [MEDIUM] [LOW].
+DO THE WORK:
 
-Use compact format for the RPT file (see docs/compact-protocol.md).
+- Implement the SESSION's scope.
+- Make small, scoped commits as you go. NOT one big commit at the end.
+- Each commit message starts with "[{SESSION_ID}] " and describes one logical change.
+- Write tests where the SESSION's Definition of Done requires them.
 
-Stop at 50% context left → write docs/RPT-<slug>.md and stop.
-```
+THE 50% RULE — NON-NEGOTIABLE:
 
----
+- Watch the context indicator in your bottom-right.
+- When it crosses 50% (or 40% if you are running on Opus), STOP STARTING NEW WORK.
+- Write the report (next section) BEFORE doing anything else, while you still have clean recall.
+- Do not "finish one more thing first". The one more thing always becomes three more things.
 
-## Why each element is mandatory
+WRITE THE REPORT:
 
-**`Read /path/to/CLAUDE.md`** — first, always. Every session must start with the current rules loaded. If you skip this, the Executor has no way to know about previously-learned lessons.
+Write .reports/RPT-{SESSION_ID}.md with three sections:
 
-**`Read docs/RPT-<previous-slug>-VERIFY.md`** — the last session's verification report. Carries forward any `[TODO]` items that were deferred and any `[BONUS]` findings the Auditor flagged.
+  ## What was done
+    - List the commits (SHAs + one-line messages)
+    - List the files changed and a one-line summary per file
+    - Note any tests added and whether they pass
 
-**`Read docs/TASK-<slug>.md`** — the task itself. Contains the subtasks and acceptance criteria.
+  ## What surprised me
+    - Decisions you made that the spec didn't anticipate
+    - Edge cases you discovered
+    - Anti-patterns in the existing code that you worked around (didn't fix)
+    - Anything the next session should know
 
-**`Execute Subtask 1. Execute Subtask 2.`** — explicit, numbered. Do not say "do everything in the file" — the Executor will try and run out of context.
+  ## What's open
+    - TODOs that didn't fit in this session
+    - Questions for the Architect
+    - Tests the spec asked for that you couldn't write yet
 
-**`IMPORTANT: don't limit yourself to the task file — but only AFTER the requested subtasks are done`** — this is the single highest-leverage line in the workflow. It produces most of the `[BONUS]` findings. The *ordering* matters: complete what was asked first, *then* scrutinize undocumented adjacent code. Without the ordering, the Executor wanders into interesting side-findings and never finishes the primary task.
+The report is for the Auditor (next session) and the Architect (in chat).
+It is NOT for marketing, NOT for celebrating, NOT for "in conclusion".
+Three sections. Direct. Short.
 
-**`Tag findings: [FIXED] [TODO] [BONUS] ...`** — structured output. Makes the Auditor's job mechanical and makes the Curator's job possible.
+EXIT CLEANLY:
 
-**`Stop at 50% context left → write docs/RPT-<slug>.md`** — the report is the output. Everything else is process. A session without a report is a session that didn't happen.
+After writing the report, run these two commands as your last action:
 
----
+  touch .flags/{SESSION_ID}.done
+  stat -c %s .reports/RPT-{SESSION_ID}.md
 
-## Report file template
+Then say "Session done." and stop.
 
-Every `RPT-<slug>.md` the Executor produces must follow this structure:
+The Watcher (in autonomous mode) detects completion via the flag file AND
+the report being at least 1000 bytes. Both must be true. Do NOT touch the
+flag if the report isn't written.
 
-```markdown
-# RPT: <slug>
+NEVER:
 
-**Session:** Executor (first pass)
-**Model:** <claude-sonnet-4-x | claude-opus-4-x>
-**Context at stop:** <N>%
-**Date:** <YYYY-MM-DD HH:MM>
-
----
-
-## Summary
-
-| Subtask | Status | Notes |
-|---------|--------|-------|
-| 1. <title> | [DONE] | <brief> |
-| 2. <title> | [PARTIAL] | <what's left> |
-| 3. <title> | [NOT STARTED] | <why> |
-
----
-
-## Findings
-
-| Issue | File | Problem | Fix | Tag |
-|-------|------|---------|-----|-----|
-| ... | ... | ... | ... | [FIXED] |
-| ... | ... | ... | ... | [TODO] |
-| ... | ... | ... | ... | [BONUS] |
-
----
-
-## Files touched
-
-- `path/to/file1.ext` — <brief>
-- `path/to/file2.ext` — <brief>
-
----
-
-## Commands run
-
-```bash
-<any migrations, tests, builds that were executed>
+- Run `git add -A` followed by one big commit.
+- Silently fix a regression you find — document it in the report and let the Auditor decide.
+- Skip writing the report because "the diff is self-explanatory".
+- Touch CLAUDE.md or pilot/config.yaml — those are out of your scope.
+- Modify a file outside the SESSION's scope just because you noticed it could be improved.
+  (That's the Refiner's job, not yours. Note it in "What's open" if it's worth a follow-up.)
 ```
 
 ---
 
-## For the Auditor
+## What's deliberately not in this prompt
 
-- Specifically verify: <items you want the Auditor to double-check>
-- Uncertain about: <decisions you made that might be wrong>
-- Deferred: <anything you explicitly postponed>
-```
+**No reminders to "be careful".** Generic carefulness instructions don't change behavior. Specific rules with concrete actions do.
+
+**No instruction to "be creative".** The Executor's job is to implement the spec. Creativity belongs in the Architect's planning phase, not in execution.
+
+**No "ask if unsure" clause.** The Executor runs in autonomous mode — there's no human to ask. The spec must be unambiguous before the Executor starts. If the Executor finds genuine ambiguity, it documents the assumption in "What surprised me" and proceeds.
+
+**No mention of the Auditor.** The Executor doesn't need to know what the Auditor will check. If the DoD is in the spec, the Auditor will check it. If the spec is incomplete, that's a planning bug to fix in the Architect's session.
 
 ---
 
-## Anti-patterns the Executor must avoid
+## Customizing the template
 
-- **Bonus-first.** Never start exploring undocumented adjacent code before the requested subtasks are complete. Bonus findings are a reward for finishing the primary task, not a distraction from it.
-- **Running past 50% context.** Write the report early. A partial report beats no report.
-- **Stringing too many subtasks together.** If the task file has 4+ subtasks, do the first 2 and document the rest as `[TODO]`.
-- **Silent fixes.** Every change must appear in the Findings table. If you fixed something not in the task file, tag it `[BONUS]`.
-- **Skipping the "explore related code" directive.** The bonus findings are where the real value lives — but only after the primary task is done.
+If your project has language- or stack-specific rules (e.g. "always run `mypy` before committing"), add them to `CLAUDE.md`, not to this prompt. The prompt is generic so the framework can be reused across projects. `CLAUDE.md` is project-specific.
+
+If a SESSION needs Opus instead of Sonnet (rare — only for genuinely complex algorithm/refactor work), the SESSION spec itself should declare `model: opus` at the top, and `scripts/new-task.sh` will pass `--model claude-opus-4-7` to the `claude` CLI.
+
+---
+
+## What the Executor must NEVER do
+
+This list exists because each item has been violated in past sessions and produced a measurable bug:
+
+- **Run a smoke test that wasn't in the spec.** That's the Auditor's job. The Executor running smoke tests gives a false sense of correctness.
+- **Modify the spec mid-session.** If the spec is wrong, document it in "What surprised me" and finish what you can. The Architect rewrites the spec for a follow-up SESSION.
+- **Auto-fix a regression and not document it.** This is the worst sin. It corrupts git history and confuses the Auditor.
+- **Touch a file in `.bak` or in `OLD-*` directories.** Those are quarantined for a reason.
+- **Commit before the report is written.** The report-first rule is firm: write the report, then commit, then exit.
