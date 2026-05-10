@@ -1,70 +1,115 @@
 #!/usr/bin/env bash
-# new-task.sh — Generate the Executor prompt for a task file.
+#
+# new-task.sh — scaffolds a new SESSION spec + HINT file.
 #
 # Usage:
-#   ./scripts/new-task.sh <slug> [previous-slug]
+#   ./scripts/new-task.sh SESSION-NAME [--compact]
 #
-# The script assumes:
-#   - docs/TASK-<slug>.md already exists (created by the Architect)
-#   - CLAUDE.md is at the repo root
-#   - If <previous-slug> is provided, its RPT-<previous-slug>-VERIFY.md is loaded as context
+# Creates:
+#   docs/SESSION-{NAME}.md       — placeholder spec for the Architect to fill in
+#   docs/HINT-SESSION-{NAME}.md  — placeholder HINT for priorities/gotchas
 
 set -euo pipefail
 
-SLUG="${1:-}"
-PREV_SLUG="${2:-}"
+NAME="${1:?session name required (e.g. AUTH-LOGIN-JWT)}"
+COMPACT=0
 
-if [[ -z "$SLUG" ]]; then
-  echo "Usage: $0 <slug> [previous-slug]" >&2
-  echo "Example: $0 fix-auth-jwt prev-task-slug" >&2
-  exit 1
+if [[ "${2:-}" == "--compact" ]]; then
+  COMPACT=1
 fi
 
-REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
-TASK_FILE="$REPO_ROOT/docs/TASK-$SLUG.md"
+# Normalize: uppercase, replace spaces/underscores with dashes
+NAME=$(echo "$NAME" | tr '[:lower:]' '[:upper:]' | tr ' _' '--')
+SID="SESSION-${NAME}"
 
-if [[ ! -f "$TASK_FILE" ]]; then
-  echo "Error: $TASK_FILE not found." >&2
-  echo "The Architect must produce this file first." >&2
-  exit 1
+SPEC="docs/${SID}.md"
+HINT="docs/HINT-${SID}.md"
+
+if [[ -f "$SPEC" || -f "$HINT" ]]; then
+  echo "files already exist for $SID; refusing to overwrite" >&2
+  exit 2
 fi
 
-if [[ ! -f "$REPO_ROOT/CLAUDE.md" ]]; then
-  echo "Warning: CLAUDE.md not found at repo root." >&2
-  echo "Copy rules/CLAUDE.md.template to CLAUDE.md and customize it first." >&2
+mkdir -p docs
+
+cat > "$SPEC" <<EOF
+# $SID
+
+**Goal:** (one sentence)
+
+**Why:** (one paragraph; optional)
+
+## Scope
+
+- file 1: what changes
+- file 2: what changes
+- migration: yes/no, schema change
+- tests: which to add
+
+## Definition of Done
+
+- [ ] DoD bullet 1 (with smoke test below)
+- [ ] DoD bullet 2 (with smoke test below)
+
+## Out of scope
+
+- (things tempting but not part of this session)
+
+## Dependencies
+
+- (any prior SESSIONs that must be merged first)
+
+## Smoke tests
+
+\`\`\`bash
+# Concrete commands the Auditor runs verbatim.
+# Examples:
+# curl -X POST http://localhost:5000/api/auth/login \
+#   -H 'Content-Type: application/json' \
+#   -d '{"email":"x@y.com","password":"..."}'
+# psql \$DATABASE_URL -c "SELECT count(*) FROM users WHERE ..."
+# pytest tests/test_auth_login.py -v
+\`\`\`
+EOF
+
+cat > "$HINT" <<EOF
+# HINT-$SID
+
+## Priorities
+
+1. (most important thing)
+2. (next)
+3. ...
+
+## Gotchas
+
+- (things that look like Y but aren't)
+- (legacy field naming in this part of the schema)
+- (don't run migration W without first running V)
+
+## Anti-patterns to avoid
+
+- (pattern A produces bug B; commit XYZ for prior incident)
+
+## Conventions / examples
+
+- (which library to use; example file to follow)
+EOF
+
+echo "Created:"
+echo "  $SPEC"
+echo "  $HINT"
+echo
+echo "Next: open both in your editor, fill in the placeholders, then run:"
+echo "  - In claude.ai (Architect, Opus): paste the open prompt from prompts/architect.md"
+echo "  - When the spec is final, hand it to the Executor:"
+echo "      ./scripts/start-audit.sh ${SID}    # after Executor runs (manual mode)"
+
+if [[ $COMPACT -eq 1 ]]; then
+  cat <<EOF
+
+NOTE: --compact was passed. The Executor and Auditor prompts will instruct
+the agents to write reports using Compact Protocol (English keys + Chinese
+values). See docs/compact-protocol.md.
+EOF
 fi
-
-echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-echo "  Copy the prompt below into Claude Code (Sonnet recommended):"
-echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-echo ""
-
-PROMPT="Read $REPO_ROOT/CLAUDE.md, "
-
-if [[ -n "$PREV_SLUG" ]]; then
-  PREV_VERIFY="docs/RPT-$PREV_SLUG-VERIFY.md"
-  if [[ -f "$REPO_ROOT/$PREV_VERIFY" ]]; then
-    PROMPT+="then read $PREV_VERIFY, "
-  else
-    echo "(Note: previous verify report $PREV_VERIFY not found — continuing without it)" >&2
-  fi
-fi
-
-PROMPT+="then read docs/TASK-$SLUG.md.
-
-Execute the subtasks in order. Stop between subtasks if context gets tight.
-
-ONLY AFTER the requested subtasks are complete: scrutinize undocumented adjacent code for bonus findings. Never start bonus-hunting before primary work is done.
-
-Tag findings: [FIXED] [TODO] [BONUS] [CRITICAL] [HIGH] [MEDIUM] [LOW].
-
-Use compact format for the RPT file (see docs/compact-protocol.md).
-
-Stop at 50% context left → write docs/RPT-$SLUG.md and stop."
-
-echo "$PROMPT"
-echo ""
-echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-echo "After the session ends, run:"
-echo "  ./scripts/start-audit.sh $SLUG"
-echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"

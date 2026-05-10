@@ -1,75 +1,77 @@
 #!/usr/bin/env bash
-# run-curator.sh — Trigger the Curator if CLAUDE.md exceeds the line threshold.
+#
+# run-curator.sh — launches the Curator agent off-loop.
 #
 # Usage:
-#   ./scripts/run-curator.sh           # checks threshold, prints prompt if triggered
-#   ./scripts/run-curator.sh --force   # runs regardless of line count
+#   ./scripts/run-curator.sh
+#
+# The Curator reads CLAUDE.md and produces:
+#   - CLAUDE.md.proposed
+#   - retired-rules.md.proposed
+#
+# YOU review the .proposed files manually, then accept or reject.
+# This script does NOT auto-apply the proposal.
 
 set -euo pipefail
 
-THRESHOLD=300
-FORCE=0
-
-for arg in "$@"; do
-  case "$arg" in
-    --force) FORCE=1 ;;
-    --threshold=*) THRESHOLD="${arg#--threshold=}" ;;
-    *) echo "Unknown arg: $arg" >&2; exit 1 ;;
-  esac
-done
-
-REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
-CLAUDE_FILE="$REPO_ROOT/CLAUDE.md"
-
-if [[ ! -f "$CLAUDE_FILE" ]]; then
-  echo "Error: CLAUDE.md not found at $CLAUDE_FILE" >&2
+if [[ ! -f CLAUDE.md ]]; then
+  echo "CLAUDE.md not found — Curator has nothing to prune" >&2
   exit 1
 fi
 
-LINES=$(wc -l < "$CLAUDE_FILE")
-TODAY=$(date +%Y-%m-%d)
+mkdir -p .flags
 
-echo "CLAUDE.md line count: $LINES (threshold: $THRESHOLD)"
+PROJECT_NAME="${PROJECT_NAME:-$(basename "$PWD")}"
+WORKING_DIR="$PWD"
+DATE=$(date +%Y-%m-%d)
 
-if [[ $LINES -lt $THRESHOLD && $FORCE -eq 0 ]]; then
-  echo ""
-  echo "Below threshold — Curator not needed yet."
-  echo "Re-run with --force to trigger anyway."
-  exit 0
+# Pre-create retired-rules.md if it doesn't exist (Curator appends, doesn't create)
+if [[ ! -f retired-rules.md ]]; then
+  cat > retired-rules.md <<RR
+# Retired Rules
+
+Rules retired by the Curator over time. Append-only history.
+
+---
+RR
 fi
-
-if [[ $LINES -ge $THRESHOLD ]]; then
-  echo "Above threshold — running Curator recommended."
-fi
-
-echo ""
-echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-echo "  Start a FRESH Claude Code session (Sonnet) and paste:"
-echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-echo ""
 
 cat <<EOF
-Read $CLAUDE_FILE.
+═══════════════════════════════════════════════════════════════════
+PASTE THE FOLLOWING INTO A FRESH CLAUDE CODE SESSION (Sonnet)
+═══════════════════════════════════════════════════════════════════
 
-For each rule with an HTML-comment metadata header of the form <!-- RULE: ... | VERIFY: <command> -->, run the VERIFY command and determine whether the rule is still needed.
+You are the Curator agent for Trivium Lux Loop, off-loop pass:
+  Project: $PROJECT_NAME
+  Working directory: $WORKING_DIR
+  Today's date: $DATE
 
-Produce docs/CURATOR-REPORT-$TODAY.md with three sections:
+Read prompts/curator.md and follow it strictly.
 
-[STILL VALID] — rules to keep. For each: show the VERIFY command output and explain why the rule remains necessary.
+You do NOT modify CLAUDE.md or retired-rules.md in place.
+You write CLAUDE.md.proposed and retired-rules.md.proposed.
 
-[OBSOLETE] — candidates for retirement. For each: show the empty/passing VERIFY output, the rule text, and the ADDED date (must be >30 days ago to be eligible for retirement).
+Be conservative: when in doubt, KEEP. Never retire a rule younger than 30 days.
 
-[UNCERTAIN] — rules where mechanical verification is ambiguous or missing. Suggest a manual check for each.
+When done:
+  touch .flags/CURATOR-${DATE}.done
+  stat -c %s CLAUDE.md.proposed retired-rules.md.proposed
 
-DO NOT modify CLAUDE.md yourself. The human approves retirements separately.
+Say "Curator done. Review .proposed files." and stop.
 
-Also count evergreen rules (those without VERIFY: directives) and mention them at the top of the report — they are skipped by design.
+═══════════════════════════════════════════════════════════════════
 
-Stop at 50% context left → write the report and stop.
+After the Curator finishes, review:
+
+  git diff --no-index CLAUDE.md CLAUDE.md.proposed
+  git diff --no-index retired-rules.md retired-rules.md.proposed
+
+Accept (atomic):
+  mv CLAUDE.md.proposed CLAUDE.md
+  mv retired-rules.md.proposed retired-rules.md
+  git add CLAUDE.md retired-rules.md
+  git commit -m "chore: curator prune"
+
+Reject:
+  rm CLAUDE.md.proposed retired-rules.md.proposed
 EOF
-
-echo ""
-echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-echo "After reviewing the report, run:"
-echo "  ./scripts/retire-rules.sh <rule_id_1> <rule_id_2> ..."
-echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"

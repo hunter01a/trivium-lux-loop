@@ -1,59 +1,55 @@
 #!/usr/bin/env bash
-# start-audit.sh — Generate the Auditor prompt for a completed Executor session.
+#
+# start-audit.sh — manual-mode launcher for the Auditor (P2).
 #
 # Usage:
-#   ./scripts/start-audit.sh <slug>
+#   ./scripts/start-audit.sh SESSION-ID
+#
+# Prints the prompt to paste into a fresh Claude Code session.
+# (We don't auto-launch in manual mode — the human pastes by design.)
 
 set -euo pipefail
 
-SLUG="${1:-}"
+SESSION_ID="${1:?session id required (e.g. SESSION-AUTH-LOGIN)}"
 
-if [[ -z "$SLUG" ]]; then
-  echo "Usage: $0 <slug>" >&2
+if [[ ! -f "docs/${SESSION_ID}.md" ]]; then
+  echo "docs/${SESSION_ID}.md not found" >&2
   exit 1
 fi
 
-REPO_ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
-RPT_FILE="$REPO_ROOT/docs/RPT-$SLUG.md"
-TASK_FILE="$REPO_ROOT/docs/TASK-$SLUG.md"
-
-if [[ ! -f "$RPT_FILE" ]]; then
-  echo "Error: $RPT_FILE not found." >&2
-  echo "The Executor must finish its session and write the report first." >&2
-  exit 1
+if [[ ! -f ".reports/RPT-${SESSION_ID}.md" ]]; then
+  echo "warning: .reports/RPT-${SESSION_ID}.md not found — has the Executor run yet?" >&2
 fi
 
-if [[ ! -f "$TASK_FILE" ]]; then
-  echo "Error: $TASK_FILE not found." >&2
-  exit 1
-fi
+mkdir -p .flags .reports
 
-echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-echo "  Start a FRESH Claude Code session (Opus 4.x recommended)"
-echo "  and paste the prompt below:"
-echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-echo ""
+PROJECT_NAME="${PROJECT_NAME:-$(basename "$PWD")}"
+WORKING_DIR="$PWD"
 
 cat <<EOF
-Read $REPO_ROOT/CLAUDE.md, then read docs/RPT-$SLUG.md, then read docs/TASK-$SLUG.md.
+═══════════════════════════════════════════════════════════════════
+PASTE THE FOLLOWING INTO A FRESH CLAUDE CODE SESSION (Opus recommended)
+═══════════════════════════════════════════════════════════════════
 
-Verify every fix claimed in RPT-$SLUG.md. Use git diff, grep, and direct file reads — don't trust the report.
+You are the Auditor agent for Trivium Lux Loop, verifying:
+  Project: $PROJECT_NAME
+  Session: $SESSION_ID
+  Working directory: $WORKING_DIR
 
-If you find bugs, regressions, or incomplete fixes, fix them now.
+Read prompts/auditor.md and follow it for SESSION $SESSION_ID.
 
-ONLY AFTER verification is complete: scrutinize undocumented adjacent code, related modules, call sites. Tag anything you find with [BONUS]. Never start bonus-hunting before the primary verification work is done.
+Specifically:
+  1. Read CLAUDE.md, docs/${SESSION_ID}.md, docs/HINT-${SESSION_ID}.md
+  2. Read .reports/RPT-${SESSION_ID}.md
+  3. Run \`git diff\` for the commits in this session, read each changed file
+  4. Run every smoke test in the Definition of Done
+  5. Write .reports/RPT-${SESSION_ID}-VERIFY.md with PASSED or FAILED + DoD checklist + any issues
+  6. Then run:
+       touch .flags/${SESSION_ID}-VERIFY.done
+       stat -c %s .reports/RPT-${SESSION_ID}-VERIFY.md
+  7. Say "Audit done." and stop.
 
-Tag findings: [FIXED] [TODO] [BONUS] [CRITICAL] [HIGH] [MEDIUM] [LOW] [REGRESSION].
+Do NOT silently fix any issue. Document, return verdict, stop.
 
-Also produce a "Rule candidates" section: any recurring patterns worth encoding as rules in CLAUDE.md, each with a VERIFY directive.
-
-Use compact format for the RPT-VERIFY file (see docs/compact-protocol.md).
-
-Stop at 40% context left → write docs/RPT-$SLUG-VERIFY.md and stop.
+═══════════════════════════════════════════════════════════════════
 EOF
-
-echo ""
-echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-echo "Recommended command:"
-echo "  claude --model claude-opus-4-7 --dangerously-skip-permissions"
-echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
