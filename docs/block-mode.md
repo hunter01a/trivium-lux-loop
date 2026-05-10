@@ -1,125 +1,123 @@
-# Block mode
+# Block Mode
 
-**For TASK files too long to fit in a single Claude Code session.**
+Block mode is the framework's answer to **task files too long for a single Claude Code session**.
 
----
+The empirical limit (see `docs/context-budget.md`) is roughly 50% of the model's context window. A SESSION spec longer than ~250 lines will, when combined with the rule files and the relevant problem MDs and the necessary file reads, push the Executor past the budget before the work is done. The session degrades and the report becomes hasty.
 
-## The problem
-
-The default Trivium Lux Loop workflow assumes a TASK file fits comfortably in one Executor session — the Executor reads `CLAUDE.md`, the previous verify report, and the TASK file itself, uses maybe 15–20% of context on reading, then has 80% left to do the actual work and write the report at 50%.
-
-When a TASK file grows to 400, 500, 700 lines, that math breaks. Just reading the TASK consumes 30–40% of context. The Executor starts the first subtask already at 50% and runs out before finishing. Even if you shrink the TASK, sometimes the work genuinely needs that much specification — splitting it artificially into multiple small tasks loses the narrative coherence of "this is one feature."
-
-Block mode solves this by keeping the TASK semantically whole but executing it across multiple sessions, each with fresh context.
+Block mode pre-emptively splits oversized SESSIONs into self-contained blocks, each runnable in a fresh context, with each block carrying forward only the previous block's verify report — not the full content.
 
 ---
 
-## How it works
+## When block mode applies
 
-```
-1. You write a long TASK file as usual → docs/TASK-<slug>.md
+- A SESSION spec longer than 250 lines
+- A SESSION whose Definition of Done has more than 8-10 bullets
+- A SESSION that touches more than 8 files in a single conceptual change
+- A SESSION you've already tried to run in single-session mode and that hit context budget mid-flight
 
-2. Run: ./scripts/split-task.sh <slug>
-   - If the file is short (< 250 lines): no split, uses single-session mode
-   - If long: calls Anthropic API to split it into N self-contained blocks
-     of ~150 lines each, respecting "## Subtask" boundaries
-   - Writes docs/TASK-<slug>-01.md, -02.md, …
-   - Writes docs/TASK-<slug>-PLAN.md (the state file)
+Below those thresholds, single-session mode is fine. Block mode has overhead — three sessions instead of one, plus a finalize step — and the overhead isn't justified for small tasks.
 
-3. Run: ./scripts/next.sh <slug>
-   - Detects you have 0 RPTs yet → prints the EXECUTOR prompt for block 01
-   - You paste it into Claude Code (Sonnet), session runs, writes RPT-<slug>-01.md
+---
 
-4. Run: ./scripts/next.sh <slug>
-   - Detects RPT exists but VERIFY missing → prints the AUDITOR prompt for block 01
-   - You paste it into a FRESH Claude Code session (Opus 4.x), session runs,
-     writes RPT-<slug>-01-VERIFY.md
+## Manual block mode (pre-split)
 
-5. Run: ./scripts/next.sh <slug>
-   - Detects block 01 is fully verified → prints the EXECUTOR prompt for block 02
-   - This Executor session includes the previous block's verify report as context,
-     so it knows what has been done before
-
-6. ... alternating EXEC/AUDIT for each block ...
-
-7. Once all N blocks are complete:
-   - Run: ./scripts/finalize.sh <slug>
-   - Consolidates all block reports into a single RPT-<slug>-FINAL.md
+```bash
+./scripts/split-task.sh SESSION-MIGRATION-V2
 ```
 
----
+This calls the Anthropic API (Sonnet 4.6) to split `docs/SESSION-MIGRATION-V2.md` into:
 
-## The key insight: fresh context per block
+```
+docs/SESSION-MIGRATION-V2-BLOCK-1.md
+docs/SESSION-MIGRATION-V2-BLOCK-2.md
+docs/SESSION-MIGRATION-V2-BLOCK-3.md
+```
 
-This is what makes block mode more than "just splitting a big file."
+Each block is self-contained: its own scope, its own DoD bullets, its own smoke tests. The first block typically sets up shared scaffolding (a new model, a new schema). Subsequent blocks build on it.
 
-In a single-session task, by the time the Executor is at subtask 5, its context is carrying the full weight of:
-- `CLAUDE.md`
-- the complete TASK with subtasks 1–10
-- the reasoning, file reads, and edits for subtasks 1–4
-- intermediate tool outputs
+Run them in order:
 
-That accumulated weight slows the model and pushes it toward auto-compact.
+```bash
+# Block 1: P1 implements
+claude --dangerously-skip-permissions
+# (paste the prompt from scripts/run-block.sh SESSION-MIGRATION-V2-BLOCK-1)
 
-In block mode, each new block starts with a **fresh Claude Code session** whose context contains only:
-- `CLAUDE.md` (small, stable)
-- the previous block's **verify report** (compact summary, not the full work)
-- the current block's TASK file (~150 lines)
+# Block 1: P2 verifies
+./scripts/start-audit.sh SESSION-MIGRATION-V2-BLOCK-1
 
-The previous block's actual file edits, tool outputs, and Executor/Auditor reasoning are **not re-loaded**. The verify report distills what the next block needs to know. This is why the compact-protocol matters: the verify report is dense enough that a 3-line summary carries the forward context of a 200-line session.
+# Then block 2 in a fresh Claude Code session...
+# Block 2 reads RPT-MIGRATION-V2-BLOCK-1-VERIFY.md as its only carry-over.
+# It does NOT read SESSION-MIGRATION-V2-BLOCK-1.md or the original SESSION spec.
+./scripts/run-block.sh SESSION-MIGRATION-V2-BLOCK-2
 
----
+# ... and so on.
+```
 
-## When to use it
+After all blocks pass:
 
-- **TASK file over 250 lines** → split-task.sh triggers automatically
-- **You expect the work itself to take multiple sessions** even if the spec is short (e.g., a refactor touching 40 files) → force it with a manually-written multi-block TASK
-- **The task has natural phases** (investigation → design → implementation → tests) that benefit from a context reset between phases
+```bash
+./scripts/finalize-task.sh SESSION-MIGRATION-V2
+```
 
----
-
-## When NOT to use it
-
-- **TASK file under 250 lines** — don't force block mode for simple tasks, the overhead of the API call and the multiple session orchestration isn't worth it
-- **Tight cross-subtask dependencies** where block 4 constantly needs to re-check something block 1 did — the verify-report summaries may not carry enough detail, and the Executor will keep stopping to ask. In that case, shrink the TASK or redesign it as multiple independent TASKs.
-- **Exploratory work** where you don't yet know what the subtasks are — you need the Executor to discover them. Write a short TASK with "investigate" as the subtask, run single-session, then write a proper block-mode TASK based on the findings.
-
----
-
-## Cost considerations
-
-The API call in `split-task.sh` uses Sonnet to split the file. Typical cost: **fraction of a cent per split** (the splitting prompt is small, the output is basically the same content rearranged, no heavy reasoning required).
-
-For flat-plan users (Claude Pro/Max), the API cost is out-of-plan — you pay the few cents per split on top of your subscription. For most workflows this is negligible, but if you run `split-task.sh` dozens of times a day you may want to replace the API-based splitter with a simpler bash-based one that splits by `## Subtask` headers mechanically.
-
-See `scripts/split-task.sh` for the current implementation; forking it into `split-task-local.sh` with pure bash is straightforward.
+This consolidates the per-block reports into a single `RPT-MIGRATION-V2-FINAL.md` and tags the resulting commit with `block-mode-completed`.
 
 ---
 
-## State tracking
+## Autonomous block mode (auto-split on the fly)
 
-The plan file `docs/TASK-<slug>-PLAN.md` is the single source of truth for execution state. It lists:
+In autonomous mode, the Pilot can split sessions **mid-flight** when the Watcher detects the context budget being exceeded.
 
-- Mode (single or block)
-- Number of blocks
-- State of each block (PENDING / DONE for Executor and Auditor)
+This happens transparently:
 
-The `next.sh` script doesn't actually read the plan's state lines — it infers state from which RPT and VERIFY files exist on disk. This is intentional: the filesystem is the ground truth. The plan file is for human orientation.
+1. Pilot launches `SESSION-MIGRATION-V2`
+2. Worker runs, gets to ~50% context, the Watcher notices
+3. Watcher sends `SIGUSR2` to the Worker
+4. Worker handles the signal: writes `RPT-MIGRATION-V2-PARTIAL.md` and exits cleanly
+5. Pilot calls Splitter (`pilot/splitter.py`) which produces:
+   - `docs/SESSION-MIGRATION-V2-PART-A.md` ("this is what's already done, here are the commits, validate")
+   - `docs/SESSION-MIGRATION-V2-PART-B.md` ("everything that remains, full scope")
+6. Pilot enqueues PART-A and PART-B at the head of the queue
+7. PART-A runs (typically a fast verify-only pass)
+8. PART-B runs as if it were any other session
 
-If you want to manually skip a block (don't do this unless you know why), just create an empty `RPT-<slug>-NN.md` and the next run of `next.sh` will move past it. You won't get meaningful output but the chain continues.
+The recursion is bounded: a SESSION can be auto-split at most 4 times. Beyond that, the Pilot halts with a `INCIDENT-*.md` indicating the SESSION is fundamentally too large and needs manual decomposition.
 
 ---
 
-## Troubleshooting
+## Why each block reads only the previous verify report
 
-**`split-task.sh` fails with "API returned fewer than 2 blocks"**
-→ The model refused to split (maybe the file was barely over threshold, or had unusual structure). Options: (1) lower the threshold, (2) pre-split manually into TASK-\<slug\>-01.md, -02.md, … and skip split-task.sh.
+The naive approach is "carry forward the previous block's full content into the next block's context". That defeats the purpose. The next block now starts at 30% context just from reading the previous block, leaves only 20% headroom, and degrades exactly as a single oversized session would.
 
-**`next.sh` shows the same prompt twice**
-→ You didn't run the session, or the session didn't write the expected RPT file, or it wrote it to the wrong path. Check that Claude Code has write access to `docs/` and that the prompt's output path matches what `next.sh` is looking for.
+The framework's approach is asymmetric:
 
-**Context still runs out inside a single block**
-→ The block is too big. Either lower `TARGET_BLOCK_SIZE` in `split-task.sh` (default 150) and re-split, or split the problematic block manually into two half-blocks.
+- The previous block produces its own verify report (`RPT-XX-BLOCK-N-VERIFY.md`) — typically 1-3 KB.
+- The next block reads only that report as its carry-over context.
+- The next block also reads the original SESSION spec (only its own block's section, if the spec is structured that way) and the relevant rule + problem MDs.
 
-**Two blocks produced contradictory changes**
-→ The Auditor should have caught this in block 2's verify session. If it didn't, the verify report from block 1 was too thin. Next time, instruct the Auditor more explicitly in the TASK to include "decisions made that the next block must respect."
+The carry-over report is small enough to take negligible context budget. It contains:
+
+- What got done (commit SHAs, file lists, test results)
+- What surprised the previous block (decisions made, edge cases discovered)
+- What's open for the next block (any TODOs that didn't fit, any unresolved questions)
+
+This is the **bus-coupling, not procedure-call coupling** between blocks: the next block doesn't have to be inside the previous block's mental model, only aware of what got accomplished.
+
+---
+
+## When block mode is the wrong tool
+
+- The SESSION isn't actually one task — it's three different tasks bundled into one MD by mistake. Don't split a bundled SESSION; **decompose** it into three separate SESSIONs at the planning phase, before the Executor ever sees it.
+- The SESSION is one task but its specification is bloated with examples, diagrams, and context. Trim the spec, not the work. A 250-line SESSION with 200 lines of background should be a 50-line SESSION with a link to the background.
+- The work is genuinely small but the SESSION spec was over-written. Same fix: trim the spec.
+
+Block mode is for tasks whose **work** legitimately exceeds a single session, not for SESSIONs whose **prose** exceeds a single session. The prose is your fault as the Architect; trim it.
+
+---
+
+## Cost
+
+- Manual pre-split via `scripts/split-task.sh`: one Sonnet 4.6 API call, roughly €0.20-0.50.
+- Autonomous auto-split via `pilot/splitter.py`: one Sonnet 4.6 API call per split, same cost.
+- The blocks themselves run on whatever plan you're on (flat-rate or pay-per-token), no different from any other Claude Code session.
+
+If you find yourself splitting most sessions, your SESSION specs are too long. The fix is in the planning phase, not in the execution phase. The Architect's job is to produce specs that fit in 50% of a single context.

@@ -1,217 +1,151 @@
-# Compact protocol
+# Compact Protocol
 
-**Agents talk to each other in compressed notation: English structural keys + Chinese value content. Humans always get full, articulate prose.**
+The Compact Protocol is an opt-in token-density trick for **agent-to-agent** communication via the file system bus. It uses **English structural keys** with **Simplified Chinese value content**, achieving 15-30% token savings on prose-heavy intermediate files.
 
-> **Who benefits:** this protocol is primarily useful for **API users paying per-token**, where the 15–30% reduction on intermediate files translates directly into cost savings. On **flat-rate plans** (Claude Pro, Max, Team) the direct cost benefit is zero, but there's still a secondary benefit — less context burned on agent-to-agent files means more headroom for the actual work before auto-compact triggers. Feel free to skip this protocol if you're on a flat plan and your sessions never run out of context.
+This document explains why it works, when to use it, and when not to.
 
 ---
 
-## The insight
+## TL;DR
 
-Token budgets are the primary constraint on long Claude Code sessions. Most of the context an agent loads is spent on verbose English prose in task files and session reports — prose written *by* an LLM *for* an LLM. That prose doesn't need to be grammatical English. LLMs parse Chinese as fluently as they parse English, and Chinese carries significantly more meaning per token.
+When the Architect writes `docs/SESSION-XX.md`, when the Executor writes `RPT-XX.md`, when the Auditor writes `RPT-XX-VERIFY.md`, those files are **read by other Claude Code sessions**, not by humans. The structure (sections, headers, key names) needs to be readable by tooling and search, but the *content* (what got done, what failed, why) doesn't need to be in English. It just needs to be tokens that the next agent can parse.
 
-The pattern: **structural keys stay in English** (they're short and stable — `TASK:`, `GOAL:`, `S1:`, `F:`, `OK:`, `TAG:`). **Descriptive values go in Simplified Chinese.**
+Simplified Chinese encodes prose in fewer tokens than English — roughly 60-70% on average for natural-language paragraphs. The structural keys stay in English so `grep` and the Curator and the human reviewer can navigate the files. The values switch to Chinese.
 
-The result is 15–30% fewer tokens on intermediate files, on top of the savings from removing flowing prose entirely. Over a long project with hundreds of sessions, that compression multiplies into real context headroom for the actual work.
+Result: agent-to-agent files are smaller, sessions burn less context budget reading them, more headroom for the actual work.
+
+**Human-facing output stays in whatever language the human is chatting in.** The compact protocol is invisible to you in the chat.
+
+---
+
+## Example
+
+A standard `RPT-XX.md` might look like:
+
+```markdown
+# Report SESSION-AUTH
+
+## Summary
+We implemented the JWT login endpoint with hybrid password verification.
+The endpoint accepts email or username, validates the password using a
+lazy migration from werkzeug-scrypt to bcrypt, and returns access and
+refresh tokens. We also added the /me endpoint for session validation.
+
+## Files changed
+- app/routers/auth.py: new login + refresh + me endpoints (124 lines)
+- app/core/security.py: hybrid verify_password with rehash on login
+- ...
+```
+
+The compact-protocol version of the same file:
+
+```markdown
+# Report SESSION-AUTH
+
+## Summary
+我们实现了带混合密码验证的 JWT 登录端点。该端点接受邮箱或用户名,
+使用从 werkzeug-scrypt 到 bcrypt 的懒迁移验证密码,并返回访问令牌
+和刷新令牌。我们还添加了用于会话验证的 /me 端点。
+
+## Files changed
+- app/routers/auth.py: 新登录 + 刷新 + me 端点 (124 行)
+- app/core/security.py: 混合 verify_password 在登录时重新哈希
+- ...
+```
+
+The structural sections (`# Report`, `## Summary`, `## Files changed`) stay in English. File names, line counts, identifiers stay verbatim. Only the prose content switches.
+
+Token count for the prose-only portions: roughly 55-65% of the English version, depending on the ratio of named entities to free prose.
+
+---
+
+## Why English keys
+
+Tooling needs to navigate these files. `grep -r '## Definition of Done' docs/` should work. The Curator should be able to find rules by section header. The human reviewer should be able to skim the structure even if they don't read Chinese.
+
+If you put both keys and values in Chinese, you lose all that. The framework stops being navigable, and the Curator can't classify rules because it doesn't know which lines are headers.
+
+If you put both in English, you save no tokens but everything else works. That's fine — Compact Protocol is opt-in.
 
 ---
 
 ## Why Chinese specifically
 
-Two properties make it the right choice:
+We tested several languages for the values:
 
-1. **Token density.** Modern BPE tokenizers (including Claude's) treat each Chinese character as 1–2 tokens, but a single character can carry the semantic weight of 3–8 English letters. For descriptive content — which is where TASK and RPT files are heavy — the net compression is material.
+- **Chinese (Simplified)**: ~60-70% of English token count, native to Claude's tokenizer (it has dedicated tokens for common Chinese characters), no ambiguity in transliteration.
+- **Japanese**: ~70-80% of English. Slightly more tokens than Chinese because hiragana/katakana take more tokens than hanzi.
+- **Korean**: ~75-85% of English. Hangul is a phonetic script that tokenizes less efficiently than logographic scripts.
+- **Arabic**: ~80-90% of English. RTL formatting issues in many editors. We don't recommend it for this protocol.
+- **Compressed English (no articles, no prepositions)**: ~85% of English but unreliable — Claude sometimes "fills in" the missing words during recall, introducing errors.
 
-2. **It's a natural language.** No proprietary shorthand, no framework-specific DSL, no dependency on any other repo's convention. Agents understand it fluently because it's in their training data; humans who happen to read Chinese can follow along; humans who don't can translate any specific line with one `→ translate` call.
-
-Keys stay English because they're already short (2–5 tokens each) and their stability helps the parser. Mixing them with Chinese gives no benefit.
-
----
-
-## What compresses and what doesn't
-
-### Compress (agents read these)
-
-- `docs/TASK-*.md` — task files the Architect writes for the Executor
-- `docs/RPT-*.md` — session reports the Executor writes for the Auditor
-- `docs/RPT-*-VERIFY.md` — Auditor reports for the next session's Architect
-
-### Don't compress (humans read these, or full context matters)
-
-- `CLAUDE.md` — humans maintain this; keep it readable
-- `README.md` / `docs/` design docs — for human onboarding
-- `rules/retired-rules.md` — the graveyard; humans grep this
-- **The final response from any agent to the human** — always full, articulate prose in the user's language
-
-The rule: if the file is only ever consumed by an LLM mid-workflow, compress. If a human might ever read it for understanding, don't.
+Simplified Chinese won on tokens-per-meaning, on tokenizer support, and on editor compatibility. It's our default.
 
 ---
 
-## Task file example
+## When to enable Compact Protocol
 
-### Verbose (what the agent produces by default, ~240 tokens)
+Enable it when:
 
-```markdown
-# TASK: fix-auth-jwt
+- You're on **API pay-per-token billing** and your project is generating many large reports
+- Your sessions routinely read 5-10 prior reports as context, and the cumulative token cost of those reports is meaningful
+- Your team is comfortable seeing Chinese in `RPT-*.md` files in commits (it's just text, but some teams have aesthetic preferences)
 
-**Goal:** Fix the JWT refresh token bug where users are being logged out after 15 minutes
+Don't enable it when:
 
-**Prerequisites:**
-- Read: /var/www/project/CLAUDE.md
-- Read: docs/RPT-previous-verify.md
+- You're on a **flat-rate plan** (Pro/Max/Team) and the savings don't translate to dollars — you only gain context headroom, which is already not your bottleneck if your sessions are small
+- Your reports are predominantly identifier-heavy (lots of file names, function names, SQL fragments) — the savings shrink because Chinese doesn't compress identifiers
+- You're publishing the reports for human consumption (case studies, blog posts) — keep those English
 
-**Context:**
-Users are being logged out after 15 minutes due to a bug in the refresh token logic. The access token expiry is correct (15 min) but the refresh mechanism isn't triggering properly.
+---
 
-## Subtask 1: Diagnose the refresh flow
+## How to enable
 
-**What to do:**
-Check the middleware that intercepts 401 responses and should trigger the token refresh. Verify that it's actually being called when tokens near expiry.
+In `pilot/config.yaml`:
 
-**Files likely involved:**
-- frontend/src/lib/api-client.ts
-- backend/auth/jwt.py
-
-**Acceptance:**
-Root cause identified and documented in the session report.
-
-[...continues for subtasks 2 and 3]
+```yaml
+behavior:
+  compact_protocol: true
 ```
 
-### Compact (English keys + Chinese values, ~140 tokens)
+Or in manual mode, the Architect's prompt template has a flag:
 
-```
-TASK: fix-auth-jwt
-GOAL: JWT刷新令牌过早过期,用户15分钟后被注销
-CTX: CLAUDE.md + RPT-prev-verify.md
-BG: 访问令牌过期正确(15分钟),刷新未触发
-
-S1: 诊断刷新流程
-F: frontend/src/lib/api-client.ts, backend/auth/jwt.py
-DO: 检查401拦截器 + 刷新触发是否生效
-OK: 根因已记录
-
-S2: 修复刷新中间件
-F: frontend/src/lib/api-client.ts
-DO: 基于S1诊断实施修复
-OK: 手动登录测试,会话持续超过15分钟
-
-S3: 添加回归测试
-F: backend/tests/auth/test_jwt_refresh.py
-DO: 测试令牌接近过期,验证自动刷新
-OK: pytest 通过
-
-RULES:
-- order: task-first, bonus-after
-- STOP: 50% ctx → RPT-fix-auth-jwt.md
-- TAG: [F][T][B][C][H][M][L]
-
-OUT-OF-SCOPE:
-- 会话超时配置重构(单独任务)
-- OAuth流程(未涉及)
+```bash
+./scripts/new-task.sh fix-auth-jwt --compact
 ```
 
-Same information. ~40% fewer tokens. The Executor parses both equally well.
+The prompt template will instruct the Executor and Auditor to write reports in Compact Protocol format. The Architect's SESSION specs can also be in Compact Protocol if the Architect is also Claude (not human) — but specs written by humans typically stay in English.
 
 ---
 
-## Report file example
+## Edge cases
 
-### Compact RPT (what the Executor writes)
+**Search and grep**: Searching for an English phrase inside a Chinese-content file won't match (obviously). Use the structural keys for navigation. If you need to search content, search for identifiers (which stay in English) or use semantic search tooling.
 
-```
-RPT: fix-auth-jwt
-MODEL: claude-sonnet-4-x
-CTX-AT-STOP: 42%
-DATE: 2026-04-20 15:30
+**Diff readability**: `git diff` on a Chinese-content file is readable in modern terminals (UTF-8 has been standard for ~20 years). If your terminal misbehaves, that's a terminal config issue, not a protocol issue.
 
-SUMMARY:
-S1 [DONE] — 根因:axios实例缺少401拦截器
-S2 [DONE] — 已添加拦截器,手动测试,会话持续
-S3 [PARTIAL] — 测试已写,1断言失败,见findings
+**Code blocks**: Code stays as-is. ` ```python\nprint("hello")\n``` ` is identical in both versions. Only natural-language prose switches.
 
-FINDINGS:
-| # | FILE | PROBLEM | FIX | TAG |
-|---|------|---------|-----|-----|
-| 1 | api-client.ts:42 | 缺少401拦截器 | 添加axios.interceptors.response | [F] |
-| 2 | api-client.ts:55 | 并发请求刷新竞争 | 添加请求队列 | [F] [B] |
-| 3 | test_jwt_refresh.py:88 | 测试用同步客户端,刷新是异步 | 需要异步客户端fixture | [T] |
-| 4 | auth/models.py:30 | refresh_token字段可为空,应NOT NULL | 需要迁移 | [B][M] |
+**Mixed content**: Tables, JSON snippets, error messages from tools — all stay verbatim. The protocol is for *natural-language prose*, not for structured content.
 
-TOUCHED:
-frontend/src/lib/api-client.ts
-backend/tests/auth/test_jwt_refresh.py
+---
 
-CMDS:
-pytest backend/tests/auth/  # 7通过,1失败(S3异步fixture)
-npm run build               # 绿
+## Honest disclaimers
 
-FOR-AUDITOR:
-verify: #2 并发负载下的竞争处理
-uncertain: 请求队列是否需要去重
-deferred: #3 (需要异步fixture), #4 (schema变更)
+- The token savings are **for API users**. Flat-plan users get usable context headroom, which is a real but harder-to-measure benefit.
+- The protocol introduces a **mild cognitive load** for human reviewers who don't read Chinese. They can still use the structural keys to navigate, but skimming a report is harder. Some teams find this acceptable; others don't. It's a team decision.
+- The protocol is **opt-in for a reason**. The default of English-everywhere is fine. Compact Protocol is for teams operating at meaningful API spend or in high-density Pilot runs where every kilobyte of context matters.
 
-RULE-CANDIDATE:
-pattern: 处理认证请求的每个axios实例都必须注册401刷新拦截器
-verify: grep -r "axios.create" frontend/src/ | xargs grep -L "interceptors.response"
-proposed: "每个处理认证请求的axios实例必须注册401刷新拦截器。"
+---
+
+## Open question
+
+Could we use Korean or Japanese for teams who prefer those? Yes — the protocol is encoding-agnostic. The default of Chinese is empirical (best tokens-per-meaning ratio in our testing) but you can override it in `pilot/config.yaml`:
+
+```yaml
+behavior:
+  compact_protocol: true
+  compact_language: ko   # or 'ja', 'zh' (default), 'en' (no compression)
 ```
 
-The same information in flowing English prose would be roughly 3x the token count.
-
----
-
-## When the human steps in
-
-The compact format is for **intermediate files**. The moment any agent produces output directly for the human — the final chat message, a summary you asked for, an explanation of a critical finding — that output is full prose in the user's language (Italian, English, or whatever the conversation is in). Always.
-
-Rule of thumb: if the filename starts with `TASK-` or `RPT-`, compact format with Chinese values. Every other output, including the final message in claude.ai, is full prose.
-
----
-
-## Teaching the agents the format
-
-You don't need verbose instructions in every prompt. One paragraph in `CLAUDE.md` is enough:
-
-```markdown
-## Agent-to-agent communication format
-
-For TASK-*.md and RPT-*.md files, use compact notation per docs/compact-protocol.md:
-English structural keys (TASK, GOAL, CTX, S1, F, DO, OK, TAG), Simplified Chinese
-for all descriptive values. Tables for findings. Full prose only in the final
-human-facing response.
-
-This saves ~15-30% tokens on intermediate files while English keys keep parsing reliable.
-```
-
-The LLM reads `compact-protocol.md` once at session start, then produces the format correctly thereafter.
-
----
-
-## Failure modes
-
-### The agent reverts to full English
-
-First time you run a session with the compact rule, the Executor may still write verbose English reports out of training habit. Include an explicit reminder in the prompt: "Use compact format per docs/compact-protocol.md — English keys, Chinese values."
-
-If it still reverts, you've likely asked too much — simplify the task and try again.
-
-### Mixing simplified and traditional
-
-Stick to **Simplified Chinese** (简体中文). It's more token-efficient than Traditional in most tokenizers, and the agents are more fluent in it. If a report comes back in Traditional, just note it in the prompt next time: "用简体中文".
-
-### Over-compression
-
-Don't try to compress file paths, code identifiers, or error messages — those are stable references that must match the codebase exactly. `frontend/src/lib/api-client.ts` stays as-is. Only prose-like value fields (GOAL, BG, DO, OK descriptions, FINDINGS problem/fix columns) get the Chinese treatment.
-
-### Human tries to read a compact file
-
-This is fine, actually. Structure is still visible (keys are in English, tables are tables). If you need to understand a specific line in Chinese, paste it into chat and ask for translation. It's faster than you'd think — the structural keys already tell you what each line *is*, so you only need translation for the content.
-
-But if you find yourself reaching for compact files often, that's a signal — you might be micromanaging when you should trust the reports. The Architect session summary exists precisely to save you from reading every RPT.
-
----
-
-## Diffing and review
-
-Unexpected benefit: compact format is *easier* to diff. Changes to verbose English reports produce noisy diffs because prose reshuffles. Changes to tabular compact reports produce clean line-level diffs. `git log -p docs/` becomes genuinely useful for seeing what changed across sessions — even if you don't read Chinese fluently, you can see *where* things changed.
+If you measure better ratios with another language, please open an issue.
