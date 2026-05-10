@@ -1,34 +1,43 @@
+# Trivium Lux Loop — gitignore
+
+# Pilot runtime state — never commit
+.flags/
+.logs/
+
+# Session artifacts — typically committed for traceability, but you can
+# uncomment these if you prefer to keep them local
+# .reports/
+# .audits/
+
+# Curator proposals — never commit (review and accept first)
+CLAUDE.md.proposed
+retired-rules.md.proposed
+*.proposed
+
+# Block-mode split artifacts
+docs/*.md.split-*
+
+# Environment
+.env
+.env.local
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+.pytest_cache/
+
+# Node
+node_modules/
+
 # OS
 .DS_Store
 Thumbs.db
 
-# Editors
+# Editor
 .vscode/
 .idea/
 *.swp
-*.swo
-
-# Secrets — NEVER commit these
-.env
-.env.*
-!.env.example
-*.key
-*.pem
-*_rsa
-*_rsa.pub
-credentials.json
-secrets.json
-
-# Backups
-CLAUDE.md.bak.*
-*.bak
-*.bak.*
-
-# Do NOT ignore the docs folder — it's the task queue and report archive
-# docs/ is intentionally committed
-
-# Do NOT ignore retired-rules.md — it's the graveyard, append-only history
-# rules/retired-rules.md is intentionally committed
-
-# Do NOT ignore .env.example — it's a template for users
-# .env.example is intentionally committed
+*~

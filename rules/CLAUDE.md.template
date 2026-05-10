@@ -1,87 +1,87 @@
-# CLAUDE.md
+# CLAUDE.md (project rules — Trivium Lux Loop template)
 
-> This file is read by every agent at the start of every session. Keep it lean.
-> Target: under 300 lines. When it exceeds, run the Curator.
+This is the rules file every Trivium Lux Loop agent reads at the start of every session. Keep it tight.
+
+When this file exceeds 150 lines or 8000 characters, run `./scripts/run-curator.sh` to prune it.
 
 ---
 
-## What this project is
+## How to use this template
 
-<One paragraph. Name, purpose, key technologies. The next agent landing in this repo for the first time needs to orient in 30 seconds.>
+1. Copy this file to your project root as `CLAUDE.md`.
+2. Replace `<PROJECT NAME>` and the placeholder rules below with project-specific ones.
+3. Add new rules incrementally as bugs and patterns emerge — typically in Architect sessions, after a SESSION revealed a recurring issue.
+4. Run the Curator periodically to retire dead rules to `retired-rules.md`.
+
+Delete this "How to use" section once you've customized the file for your project.
+
+---
+
+## Project: <PROJECT NAME>
+
+Brief one-paragraph description of what the project is and what stack it uses.
 
 Example:
-> ZBUY is a generalist Italian marketplace operated by Lux Lab S.r.l. Next.js 14 frontend, FastAPI Python 3.12 backend, PostgreSQL 16, Redis, Celery. Deployed on a Contabo VPS. Pre-launch, undergoing final verification passes.
+> ZBUY is an Italian B2C/B2B marketplace built with Next.js 14 (App Router, TypeScript) and FastAPI + Pydantic v2 + SQLAlchemy 2.0 async on the backend, deployed on a Contabo VPS with Postgres, Redis, and nginx.
 
 ---
 
-## Hard rules (no exceptions)
+## Stack invariants
 
-These are absolute. If a session is about to violate one, stop and ask.
-
-- **Context budget:** Stop at 50% context (40% on Opus 4.x). Write the report before stopping.
-- **One session at a time** per repo. Never two Claude Code sessions in parallel on the same file tree.
-- **Every Executor session gets an Auditor session.** No exceptions. Not "if I have time" — always.
-- **Task first, bonus after.** Complete the requested subtasks *before* scrutinizing undocumented adjacent code. Bonus findings are a reward for finishing, never a substitute.
-- **Tag every finding.** `[FIXED]`, `[TODO]`, `[BONUS]`, `[CRITICAL]`, `[HIGH]`, `[MEDIUM]`, `[LOW]`.
-- **Never commit secrets.** Check `.env`, keys, tokens before every commit.
-
-## Agent-to-agent communication
-
-For `TASK-*.md` and `RPT-*.md` files, use compact notation per `docs/compact-protocol.md`: English structural keys (`TASK`, `GOAL`, `CTX`, `S1`, `F`, `OK`, `TAG`) + Simplified Chinese for descriptive values. Tables for findings. File paths and code identifiers stay in English. The final human-facing response is always full, articulate prose in the user's language.
+- Language(s): <Python 3.11+, TypeScript 5.x, etc.>
+- Frameworks: <FastAPI 0.110+, Next.js 14, etc.>
+- Database: <Postgres 16, no SQLite, no MySQL>
+- Migrations: <Alembic only; no raw SQL DDL in code>
+- Auth: <JWT Bearer, no session cookies>
+- Deployment: <systemd + gunicorn, no Docker>
+- Testing: <pytest + httpx for backend, vitest for frontend>
 
 ---
 
-## Environment basics
+## Conventions
 
-<Only the handful of things every session needs. Not an exhaustive reference.>
-
-- Repo root: `/var/www/yourproject`
-- Backend venv: `source backend/venv/bin/activate`
-- Migrations: `alembic upgrade head`
-- Tests: `pytest` (backend), `npm test` (frontend)
-- Deploy: `./scripts/deploy.sh`
+- Naming: snake_case in Python, camelCase in TypeScript, kebab-case in URLs and CSS classes.
+- Imports: stdlib first, third-party second, local third. One import per line.
+- File layout: <e.g. `app/routers/` for FastAPI routers, `app/models/` for ORM, `app/services/` for business logic>
+- Error handling: <e.g. raise specific exceptions, never bare `except`; FastAPI handlers return `HTTPException` with explicit status>
+- Logging: <e.g. structlog with JSON output to stdout; never `print()`>
 
 ---
 
-## Learned lessons (verifiable)
+## Anti-patterns to never use
 
-These rules came from past Auditor sessions. Each has a `VERIFY:` directive so the Curator can retire them when obsolete.
+These are patterns we've burned ourselves on. Each rule here was added in response to a specific incident.
 
-<!-- RULE: example_jsonb_cast | ADDED: 2026-03-15 | FROM: RPT-example-verify.md | VERIFY: grep ":jsonb" backend/models/ -->
-- Use `CAST(:param AS jsonb)` instead of `:param::jsonb` — psycopg2 does not support PostgreSQL shorthand cast syntax in bound parameters.
-
-<!-- RULE: example_full_name_column | ADDED: 2026-03-22 | FROM: RPT-example-verify.md | VERIFY: grep "full_name" backend/ -->
-- The `users` table has `first_name` and `last_name` but no `full_name`. When joining or displaying, use `first_name || ' ' || last_name`.
-
-<!-- RULE: example_no_forms_in_react | ADDED: 2026-04-01 | FROM: RPT-example-verify.md | VERIFY: grep "<form" frontend/src/ -->
-- Don't use HTML `<form>` tags in React artifacts — the host environment blocks submission. Use `onClick` handlers on buttons instead.
-
-<!-- Delete the examples above and add your own as Auditor sessions produce them. -->
+- **Never use `pandas` for parsing user uploads** — switched to `openpyxl` streaming after a memory issue. (Retirement candidate when we drop the streaming path.)
+- **Never run `git add -A` followed by one big commit** — small, scoped commits per session, named with the SESSION id.
+- **Never silently fix a regression** — document in the report and let the Auditor decide.
+- (Add project-specific anti-patterns here.)
 
 ---
 
-## Evergreen principles (no VERIFY directive)
+## Trivium Lux Loop discipline
 
-Stylistic, architectural, or cultural rules that don't have a mechanical check. The Curator leaves these alone.
+These rules apply to every session, in every project using this framework:
 
-- Prefer clarity over cleverness. If a teammate would need a comment to understand it, rewrite it.
-- No premature optimization. Measure first.
-- Commit messages: present tense, scoped prefix (`feat:`, `fix:`, `chore:`, `docs:`).
-- When in doubt, ask the human in the session report rather than guessing.
-
----
-
-## Known pending work
-
-<Short list of things the Architect should be aware of when planning. Not a full backlog — just the handful of items currently in flight.>
-
-- [ ] ...
-- [ ] ...
+- **Stop at 50% context** (40% on Opus). Write the report first.
+- **Each commit is small and scoped.** Named with the SESSION id.
+- **Reports have three sections:** What was done, What surprised me, What's open.
+- **Report-first rule:** report before commit, never after.
+- **The Auditor is mandatory.** No SESSION is complete without a verify report.
+- **The Refiner (P3, v0.3+)** runs on critical sessions only — auth, billing, anything touching money or PII.
+- **Out-of-scope notes:** if you notice an improvement to adjacent code that wasn't in the SESSION's scope, document it in "What's open". Don't fix it. The Refiner or the next Architect session decides.
 
 ---
 
-## Reference
+## What goes here vs in HINT files
 
-- Trivium Lux Loop workflow: [https://github.com/<you>/trivium-lux-loop](https://github.com/<you>/trivium-lux-loop)
-- Project-specific docs: `docs/`
-- Retired rules (graveyard): `rules/retired-rules.md`
+- **CLAUDE.md** (this file): rules that apply to **every** session in this project.
+- **docs/HINT-XX.md**: rules that apply to **this** specific session.
+
+When you find yourself writing the same HINT into three sessions, promote it here. When a rule here hasn't been referenced in 30 days and the underlying issue is structurally fixed, the Curator can retire it.
+
+---
+
+## Revision history
+
+(The Curator appends entries here when it prunes.)
