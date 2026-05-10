@@ -1,0 +1,92 @@
+# Trivium Lux Loop — Pilot configuration example
+#
+# Copy to pilot/config.yaml and edit for your project.
+
+# ─── Queue ──────────────────────────────────────────────────────────────────
+# Sessions are run in order. Each entry can be:
+#   - A bare string (the session id)
+#   - An object with overrides
+
+queue:
+  - id: SESSION-AUTH-LOGIN
+    triple_pass: true        # run P1 + P2 + P3 (Refiner)
+    timeout_minutes: 30
+
+  - id: SESSION-AUTH-REFRESH
+    triple_pass: true
+    timeout_minutes: 20
+
+  - id: SESSION-LOGGING-SETUP
+    triple_pass: false       # P1 + P2 only (default)
+    timeout_minutes: 15
+
+  - id: SESSION-BILLING-WEBHOOKS
+    triple_pass: true
+    timeout_minutes: 45
+
+  # Bare-string form (uses defaults: triple_pass: false, timeout: 30m)
+  - SESSION-DOCS-UPDATE
+
+
+# ─── Behavior ───────────────────────────────────────────────────────────────
+
+behavior:
+  # Halt the queue on the first session that fails. Strongly recommended.
+  stop_on_failure: true
+
+  # Opt-in to v0.3 experimental Level 1 self-healing (Classifier agent).
+  # When enabled, the Pilot will call the Classifier on session failures
+  # to decide retry / fix-env / halt-notify. Requires ANTHROPIC_API_KEY.
+  enable_classifier: false
+
+  # Context budget threshold. Sonnet: 50. Opus: 40.
+  # When the Worker crosses this, the Watcher sends SIGUSR2.
+  context_budget_pct: 50
+
+  # Bounded recursion for on-the-fly auto-splits. After 4 levels of splitting
+  # on the same SESSION lineage, the Pilot halts.
+  max_split_depth: 4
+
+  # Completion validation: the report must be at least this many bytes.
+  flag_min_report_bytes: 1000
+
+  # Compact Protocol (English keys + Chinese values for agent-to-agent prose).
+  # Saves tokens. Opt-in. See docs/compact-protocol.md.
+  compact_protocol: false
+  compact_language: zh   # zh | ja | ko | en (en disables compression)
+
+  # Run the Curator at the end of the queue. Produces .proposed files for
+  # human review. Does NOT auto-apply.
+  run_curator_at_end: false
+
+
+# ─── Paths ──────────────────────────────────────────────────────────────────
+
+paths:
+  sessions_dir: docs           # where SESSION-*.md and HINT-*.md live
+  reports_dir: .reports        # where Workers write RPT-*.md
+  audits_dir: .audits          # if you separate audit reports (most don't)
+  flags_dir: .flags            # completion flags
+  logs_dir: .logs              # Pilot's own logs
+
+
+# ─── Models (optional) ──────────────────────────────────────────────────────
+# If your `claude` CLI defaults to a model you'd rather override per role:
+
+models:
+  executor:  claude-sonnet-4-20250514
+  auditor:   claude-opus-4-20250514
+  refiner:   claude-sonnet-4-20250514
+  curator:   claude-sonnet-4-20250514
+  classifier: claude-sonnet-4-20250514
+  splitter:  claude-sonnet-4-20250514
+
+
+# ─── Notifications (optional) ───────────────────────────────────────────────
+# If set, the Pilot will POST a JSON event when sessions complete or fail.
+
+# notifications:
+#   webhook_url: https://hooks.slack.com/services/XXXXX
+#   on_complete: true
+#   on_failure: true
+#   on_classifier_halt: true
